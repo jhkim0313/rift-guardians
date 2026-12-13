@@ -1,0 +1,6 @@
+{
+  "appId": "com.riftguardians.game",
+  "appName": "균열 방어대",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
