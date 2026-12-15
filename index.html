@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#172554">
+<title>Rift Guardians</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#101a35;color:#fff;font-family:system-ui,-apple-system,sans-serif;touch-action:manipulation}
+.app{max-width:1100px;margin:auto;padding:10px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+h1{font-size:clamp(20px,4vw,30px);margin:0;color:#fde68a;text-shadow:0 2px #713f12}
+.stats{display:flex;gap:7px;flex-wrap:wrap}.stat{background:#24345c;border:1px solid #49618f;border-radius:12px;padding:7px 11px;font-weight:800;font-size:14px}
+.game-wrap{position:relative;border:3px solid #7186b8;border-radius:16px;overflow:hidden;background:#254c42;box-shadow:0 10px 30px #0008}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/10;touch-action:manipulation}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+button{border:0;border-radius:12px;padding:12px 15px;font-weight:900;font-size:14px;color:#172033;background:#fde68a;box-shadow:0 3px #b7791f;cursor:pointer}
+button:active{transform:translateY(2px);box-shadow:0 1px #b7791f}
+button.secondary{background:#bfdbfe;box-shadow:0 3px #4b6c9d}button:disabled{opacity:.45;cursor:not-allowed}
+#message{margin-top:8px;min-height:24px;color:#dbeafe;font-size:14px}
+.help{font-size:12px;color:#cbd5e1;margin-top:7px;line-height:1.5}
+@media(max-width:600px){.app{padding:6px}.stat{padding:6px 8px;font-size:12px}button{padding:10px 11px}.controls{gap:6px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header><h1>🌀 RIFT GUARDIANS</h1><div class="stats">
+ <div class="stat">🪙 골드 <span id="gold">120</span></div>
+ <div class="stat">❤️ 생명 <span id="lives">15</span></div>
+ <div class="stat">🌊 웨이브 <span id="wave">0</span></div>
+</div></header>
+<div class="game-wrap"><canvas id="game" width="900" height="600" aria-label="타워 디펜스 게임"></canvas></div>
+<div class="controls">
+ <button id="start">웨이브 시작 ▶</button>
+ <button id="archer" class="secondary">💣 목재 대포 (50G)</button>
+ <button id="mage" class="secondary">⚡ 레이저 포탑 (75G)</button>
+ <button id="upgrade" class="secondary" disabled>⬆ 타워 강화</button>
+ <button id="speed" class="secondary">⏩ 2배속</button>
+ <button id="restart" class="secondary">다시 시작</button>
+</div>
+<div id="message">빈 건설 지점을 선택한 뒤 타워를 설치해. 타워를 다시 누르면 선택할 수 있어.</div>
+<div class="help">조작: 건설 지점 터치 → 타워 선택. 설치된 타워 터치 → 강화. 몬스터가 차원문에 도달하기 전에 모두 막아!</div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const path=[[-35,590],[145,520],[270,430],[365,330],[485,265],[600,190],[735,105],[930,25]];
+const pads=[{x:210,y:350},{x:325,y:190},{x:455,y:430},{x:565,y:105},{x:690,y:330},{x:790,y:205},{x:105,y:250},{x:820,y:450}];
+let gold,lives,wave,enemies,towers,shots,selected,buildType,running,spawnLeft,spawnTimer,between,gameOver,speed,last=0;
+const towerInfo={archer:{cost:50,range:145,damage:18,rate:.62,color:'#fbbf24',emoji:'💣'},mage:{cost:75,range:175,damage:34,rate:1.05,color:'#c084fc',emoji:'⚡'}};
+function reset(){gold=120;lives=15;wave=0;enemies=[];towers=[];shots=[];selected=-1;buildType='archer';running=false;spawnLeft=0;spawnTimer=0;between=true;gameOver=false;speed=1;last=0;updateUI();msg('빈 건설 지점을 선택한 뒤 타워를 설치해.');draw()}
+function msg(t){$('message').textContent=t}
+function updateUI(){$('gold').textContent=gold;$('lives').textContent=lives;$('wave').textContent=wave;$('upgrade').disabled=selected<0||!towers[selected];$('archer').style.outline=buildType==='archer'?'3px solid #fff':'none';$('mage').style.outline=buildType==='mage'?'3px solid #fff':'none';}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function pointAt(progress){let remain=progress;for(let i=1;i<path.length;i++){let a=path[i-1],b=path[i],d=Math.hypot(b[0]-a[0],b[1]-a[1]);if(remain<=d){let t=remain/d;return{x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t}}remain-=d}return{x:path.at(-1)[0],y:path.at(-1)[1]}}
+const pathLength=path.slice(1).reduce((s,p,i)=>s+Math.hypot(p[0]-path[i][0],p[1]-path[i][1]),0);
+function startWave(){if(running||gameOver)return;wave++;spawnLeft=5+wave*2;spawnTimer=0;running=true;between=false;msg(`웨이브 ${wave}! 몬스터 ${spawnLeft}마리가 몰려온다!`);updateUI()}
+function spawn(){let hp=42+wave*15;enemies.push({p:0,hp,max:hp,spd:45+Math.min(wave*2,35),r:17,kind:wave%5===0?'boss':'normal'});spawnLeft--}
+function place(i){if(towers[i]){selected=i;updateUI();msg(`${towerInfo[towers[i].type].emoji} 타워 레벨 ${towers[i].level} 선택됨. 강화 버튼을 눌러.`);return}
+if(gold<towerInfo[buildType].cost){msg('골드가 부족해!');return}
+gold-=towerInfo[buildType].cost;towers[i]={type:buildType,level:1,cool:0};selected=i;updateUI();msg(`${towerInfo[buildType].emoji} 타워 설치 완료!`)}
+function upgrade(){if(selected<0||!towers[selected])return;let t=towers[selected],cost=45*t.level;if(gold<cost){msg(`강화에는 ${cost}G가 필요해.`);return}gold-=cost;t.level++;updateUI();msg(`타워 강화 완료! 레벨 ${t.level}.`)}
+function tree(x,y,s=1){
+  ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+  ctx.fillStyle='#684024';ctx.beginPath();ctx.moveTo(-12,8);ctx.lineTo(-8,-48);ctx.lineTo(8,-48);ctx.lineTo(14,8);ctx.closePath();ctx.fill();
+  [[0,-65,39,'#285b2d'],[-23,-48,31,'#347333'],[22,-45,32,'#3f8538'],[0,-88,29,'#4c913d']].forEach(([a,b,r,c])=>{ctx.fillStyle=c;ctx.beginPath();ctx.arc(a,b,r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#78aa42';ctx.beginPath();ctx.arc(a-9,b-9,r*.48,0,Math.PI*2);ctx.fill()});ctx.restore();
+}
+function stump(x,y,r=42){ctx.save();ctx.translate(x,y);ctx.fillStyle='#633719';ctx.beginPath();ctx.moveTo(-r*.85,5);ctx.lineTo(-r*.58,-r*.8);ctx.lineTo(r*.55,-r*.8);ctx.lineTo(r*.9,7);ctx.lineTo(r*.65,r*.65);ctx.lineTo(-r*.7,r*.65);ctx.closePath();ctx.fill();ctx.fillStyle='#a96a32';ctx.beginPath();ctx.ellipse(0,-r*.78,r*.58,r*.2,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d59a50';ctx.lineWidth=3;ctx.stroke();ctx.strokeStyle='#8c5428';ctx.beginPath();ctx.ellipse(0,-r*.78,r*.28,r*.09,0,0,Math.PI*2);ctx.stroke();ctx.restore();}
+function goblin(x,y,scale=1){ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);ctx.fillStyle='#6b2118';ctx.beginPath();ctx.ellipse(0,17,13,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#b93625';ctx.beginPath();ctx.ellipse(0,-2,15,21,0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.moveTo(-10,-17);ctx.lineTo(-28,-34);ctx.lineTo(-21,-7);ctx.closePath();ctx.fill();ctx.beginPath();ctx.moveTo(10,-17);ctx.lineTo(28,-34);ctx.lineTo(21,-7);ctx.closePath();ctx.fill();ctx.fillStyle='#e65a39';ctx.beginPath();ctx.ellipse(0,-23,18,17,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#f4d45c';ctx.beginPath();ctx.ellipse(-7,-24,4,3,0,0,Math.PI*2);ctx.ellipse(7,-24,4,3,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#29130f';ctx.beginPath();ctx.arc(-7,-24,1.8,0,Math.PI*2);ctx.arc(7,-24,1.8,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4b1712';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-7,-10);ctx.lineTo(7,-10);ctx.stroke();ctx.fillStyle='#fff1d6';ctx.beginPath();ctx.moveTo(-7,-10);ctx.lineTo(-3,-10);ctx.lineTo(-5,-4);ctx.fill();ctx.beginPath();ctx.moveTo(4,-10);ctx.lineTo(8,-10);ctx.lineTo(6,-4);ctx.fill();ctx.fillStyle='#562016';ctx.fillRect(-11,9,22,11);ctx.restore();}
+function boss(x,y){ctx.save();ctx.translate(x,y);ctx.fillStyle='#7925a5';ctx.beginPath();ctx.ellipse(0,0,37,31,0,0,Math.PI*2);ctx.fill();for(let i=0;i<9;i++){let a=i*Math.PI*2/9;ctx.fillStyle='#b95be0';ctx.beginPath();ctx.moveTo(Math.cos(a)*25,Math.sin(a)*22);ctx.lineTo(Math.cos(a)*48,Math.sin(a)*42);ctx.lineTo(Math.cos(a+.35)*25,Math.sin(a+.35)*22);ctx.fill();}ctx.fillStyle='#f8d65a';ctx.beginPath();ctx.ellipse(-12,-4,5,7,0,0,Math.PI*2);ctx.ellipse(12,-4,5,7,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#25112e';ctx.fillRect(-15,12,30,5);ctx.fillStyle='white';for(let i=-1;i<=1;i++)ctx.fillRect(i*8-2,12,4,7);ctx.restore();}
+function draw(){
+ ctx.clearRect(0,0,900,600);
+ let g=ctx.createLinearGradient(0,0,900,600);g.addColorStop(0,'#8ebd48');g.addColorStop(.55,'#4f963d');g.addColorStop(1,'#286b35');ctx.fillStyle=g;ctx.fillRect(0,0,900,600);
+ // sunlit grass and foliage
+ for(let i=0;i<180;i++){let x=(i*97)%900,y=(i*173)%600;ctx.fillStyle=i%3?'#75ad45':'#a0c957';ctx.globalAlpha=.38;ctx.beginPath();ctx.ellipse(x,y,5+(i%5),2+(i%3),i%2,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;
+ // forest frame
+ [[25,110,1.35],[120,35,1.1],[270,35,.95],[440,15,1.05],[650,5,1.15],[850,45,1.2],[885,340,1.15],[35,490,1.2]].forEach(a=>tree(...a));
+ // winding dirt path
+ ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#8d5b2e';ctx.lineWidth=105;ctx.beginPath();path.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();ctx.strokeStyle='#d6a45c';ctx.lineWidth=91;ctx.stroke();ctx.strokeStyle='#e8bf79';ctx.lineWidth=3;ctx.setLineDash([13,23]);ctx.beginPath();path.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();ctx.setLineDash([]);
+ // undergrowth
+ for(let i=0;i<25;i++){let x=(i*211+65)%900,y=(i*137+80)%600;ctx.fillStyle='#2c7136';ctx.beginPath();ctx.ellipse(x,y,18,7,-.5,0,Math.PI*2);ctx.ellipse(x+9,y-8,15,6,.5,0,Math.PI*2);ctx.fill()}
+ // tower stumps and machines
+ pads.forEach((p,i)=>{stump(p.x,p.y,39);if(towers[i]){let t=towers[i];ctx.save();ctx.translate(p.x,p.y-38);if(t.type==='archer'){ctx.fillStyle='#8b4e20';ctx.fillRect(-25,-27,50,35);ctx.fillStyle='#d28a3d';ctx.fillRect(-20,-34,40,12);ctx.fillStyle='#4d6470';ctx.fillRect(5,-24,36,19);ctx.fillStyle='#263c48';ctx.beginPath();ctx.arc(36,-15,10,0,Math.PI*2);ctx.fill();ctx.fillStyle='#f8c85a';ctx.beginPath();ctx.arc(40,-15,5,0,Math.PI*2);ctx.fill()}else{ctx.fillStyle='#254d72';ctx.fillRect(-24,-24,49,28);ctx.fillStyle='#68c9ed';ctx.fillRect(-18,-30,35,10);ctx.fillStyle='#b6f4ff';ctx.beginPath();ctx.arc(20,-12,13,0,Math.PI*2);ctx.fill();ctx.fillStyle='#25a9e5';ctx.beginPath();ctx.arc(20,-12,7,0,Math.PI*2);ctx.fill()}ctx.restore();ctx.fillStyle='#fff';ctx.font='bold 14px sans-serif';ctx.textAlign='center';ctx.fillText(''+t.level,p.x+28,p.y-70)}else{ctx.fillStyle='#f5dfaa';ctx.font='bold 24px sans-serif';ctx.textAlign='center';ctx.fillText('+',p.x,p.y-35)}if(selected===i){ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.beginPath();ctx.arc(p.x,p.y-35,towerInfo[towers[i]?.type||'archer'].range,0,Math.PI*2);ctx.stroke()}});
+ // enemies on the trail
+ enemies.forEach(e=>{let p=pointAt(e.p);if(e.kind==='boss')boss(p.x,p.y-10);else goblin(p.x,p.y-3,.9);ctx.fillStyle='#2a1b16';ctx.fillRect(p.x-19,p.y-44,38,6);ctx.fillStyle='#f43f32';ctx.fillRect(p.x-19,p.y-44,38*Math.max(0,e.hp/e.max),6)});
+ // projectiles and laser flashes
+ shots.forEach(s=>{ctx.save();ctx.strokeStyle=s.color;ctx.lineWidth=s.color==='#38bdf8'?8:3;ctx.globalAlpha=.8;ctx.beginPath();ctx.moveTo(s.x,s.y-35);ctx.lineTo(s.tx,s.ty-15);ctx.stroke();ctx.fillStyle=s.color;ctx.beginPath();ctx.arc(s.tx,s.ty-15,7,0,Math.PI*2);ctx.fill();ctx.restore()});
+ ctx.fillStyle='#fff';ctx.font='bold 17px system-ui';ctx.textAlign='left';ctx.shadowColor='#17351b';ctx.shadowBlur=4;ctx.fillText(running?'DEFENDING THE FOREST':'FOREST OUTPOST',18,28);ctx.shadowBlur=0;
+ if(gameOver){ctx.fillStyle='#071329bb';ctx.fillRect(0,0,900,600);ctx.textAlign='center';ctx.fillStyle='#fff';ctx.font='bold 54px system-ui';ctx.fillText('GAME OVER',450,280);ctx.font='24px system-ui';ctx.fillText(`도달 웨이브: ${wave}`,450,325)}
+}
+function update(dt){if(running&&!gameOver){spawnTimer-=dt;if(spawnLeft>0&&spawnTimer<=0){spawn();spawnTimer=Math.max(.42,1.15-wave*.025)}
+enemies.forEach(e=>e.p+=e.spd*dt);for(let i=enemies.length-1;i>=0;i--){if(enemies[i].p>=pathLength){enemies.splice(i,1);lives--;updateUI();if(lives<=0){gameOver=true;running=false;msg('수비 실패! 다시 시작해서 전략을 바꿔봐.')}}}
+towers.forEach((t,i)=>{if(!t)return;t.cool-=dt;if(t.cool<=0){let pos=pads[i],info=towerInfo[t.type],target=null,best=-1;enemies.forEach(e=>{let ep=pointAt(e.p),d=Math.hypot(ep.x-pos.x,ep.y-pos.y);if(d<=info.range&&e.p>best){best=e.p;target=e}});if(target){let ep=pointAt(target.p),d=Math.hypot(ep.x-pos.x,ep.y-pos.y),damage=info.damage*t.level;shots.push({x:pos.x,y:pos.y,tx:ep.x,ty:ep.y,target,damage,life:.18,color:info.color});t.cool=info.rate/Math.sqrt(t.level)}}});
+shots.forEach(s=>{s.life-=dt;if(s.life<=0&&enemies.includes(s.target)){s.target.hp-=s.damage;if(s.target.hp<=0){enemies.splice(enemies.indexOf(s.target),1);gold+=12+(wave>>1);updateUI()}}});shots=shots.filter(s=>s.life>0);
+if(spawnLeft===0&&enemies.length===0){running=false;between=true;let bonus=20+wave*3;gold+=bonus;updateUI();msg(`웨이브 ${wave} 클리어! 보너스 ${bonus}G 획득. 다음 웨이브를 시작해.`)}
+}
+}
+function frame(ts){let dt=Math.min((ts-last)/1000||0,.05)*speed;last=ts;update(dt);draw();requestAnimationFrame(frame)}
+function coords(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*900/r.width,y:(e.clientY-r.top)*600/r.height}}
+canvas.addEventListener('pointerdown',e=>{let p=coords(e),hit=pads.findIndex(q=>Math.hypot(q.x-p.x,q.y-p.y)<31);if(hit>=0)place(hit)});
+$('start').onclick=startWave;$('archer').onclick=()=>{buildType='archer';updateUI();msg('궁수 타워 선택됨. 빈 지점을 눌러 설치해.')};$('mage').onclick=()=>{buildType='mage';updateUI();msg('마법 타워 선택됨. 빈 지점을 눌러 설치해.')};$('upgrade').onclick=upgrade;$('restart').onclick=reset;$('speed').onclick=()=>{speed=speed===1?2:1;$('speed').textContent=speed===2?'⏩ 1배속':'⏩ 2배속'};
+reset();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
